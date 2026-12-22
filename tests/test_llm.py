@@ -13,7 +13,7 @@ import aiohttp
 import probatio
 import pytest
 from custom_components.tasklerq import async_unload_entry
-from custom_components.tasklerq import llm as tasklerq_llm
+from custom_components.tasklerq import llm_api as tasklerq_llm
 from custom_components.tasklerq.api import CAPTURE_TIMEOUT_VOICE
 from custom_components.tasklerq.const import CONF_TOKEN, CONF_URL, DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
@@ -176,9 +176,12 @@ class _FakeLoop:
 
 
 async def test_merged_api_calls_tools_without_report_usage(
-    hass: HomeAssistant, aioclient_mock: Any
+    hass: HomeAssistant,
+    aioclient_mock: Any,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """MergedAPI (assist + tasklerq) вызывает инструменты без report_usage."""
+    assert await async_setup_component(hass, "homeassistant", {})
     assert await async_setup_component(hass, "llm", {})
     await _setup_entry(hass, aioclient_mock)
     aioclient_mock.clear_requests()
@@ -195,7 +198,10 @@ async def test_merged_api_calls_tools_without_report_usage(
     aioclient_mock.get(SNAPSHOT_URL, json=snapshot_payload(calendar_events=[]))
 
     ctx = _llm_context("ctx-merged")
-    with patch.object(frame, "report_usage") as report_usage_mock:
+    with (
+        caplog.at_level(logging.ERROR, logger="homeassistant.components.llm"),
+        patch.object(frame, "report_usage") as report_usage_mock,
+    ):
         api_instance = await llm.async_get_api(
             hass, [llm.LLM_API_ASSIST, "tasklerq"], ctx
         )
@@ -236,6 +242,14 @@ async def test_merged_api_calls_tools_without_report_usage(
         }
 
         report_usage_mock.assert_not_called()
+
+    llm_errors = [
+        record
+        for record in caplog.records
+        if record.name == "homeassistant.components.llm"
+        and record.levelno >= logging.ERROR
+    ]
+    assert llm_errors == []
 
 
 async def test_api_prompt_contains_required_instructions(
@@ -297,6 +311,39 @@ async def test_tasklerq_add_trims_text_uses_voice_and_refreshes(
     assert body["mode"] == "auto"
     assert body["idempotency_key"] == headers["Idempotency-Key"]
     assert ITEM_ID in entry.runtime_data.coordinator.data.items
+
+
+async def test_tasklerq_add_rejected_returns_result_without_refresh(
+    hass: HomeAssistant, aioclient_mock: Any
+) -> None:
+    """status=rejected возвращает ToolResult и speech без обновления snapshot."""
+    await _setup_entry(hass, aioclient_mock, items=[])
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        CAPTURE_URL,
+        json=_capture_payload(
+            status="rejected",
+            speech="Не смог добавить задачу.",  # noqa: RUF001
+            items=[],
+        ),
+    )
+    aioclient_mock.get(SNAPSHOT_URL, json=snapshot_payload(calendar_events=[]))
+
+    api_instance = await llm.async_get_api(
+        hass, "tasklerq", _llm_context("ctx-rejected")
+    )
+    result = await api_instance.async_call_tool(
+        llm.ToolInput(
+            tool_name="tasklerq_add",
+            tool_args={"text": "непонятная фраза"},
+        )
+    )
+
+    assert isinstance(result, llm.ToolResult)
+    assert result.data["status"] == "rejected"
+    assert result.data["speech"] == "Не смог добавить задачу."  # noqa: RUF001
+    assert result.data["items"] == []
+    assert not _calls(aioclient_mock, "GET", "/api/v1/snapshot")
 
 
 @pytest.mark.parametrize("bad_args", [{"text": ""}, {"text": "   \t\n  "}, {}])
@@ -774,14 +821,17 @@ async def test_tasklerq_tools_require_single_loaded_entry(
         lists=[list_payload(OTHER_LIST_ID, is_default=False)],
     )
 
-    with pytest.raises(HomeAssistantError, match="Несколько подключений"):
+    with pytest.raises(HomeAssistantError, match="несколько подключений") as add_err:
         await api_instance.async_call_tool(
             llm.ToolInput(tool_name="tasklerq_add", tool_args={"text": "купить хлеб"})
         )
-    with pytest.raises(HomeAssistantError, match="Несколько подключений"):
+    assert "list_id" not in str(add_err.value)
+
+    with pytest.raises(HomeAssistantError, match="несколько подключений") as undo_err:
         await api_instance.async_call_tool(
             llm.ToolInput(tool_name="tasklerq_undo", tool_args={})
         )
+    assert "list_id" not in str(undo_err.value)
 
 
 async def test_llm_api_lifecycle(
@@ -811,11 +861,11 @@ async def test_llm_api_lifecycle(
     async def _fail_unload(*args: Any, **kwargs: Any) -> bool:
         return False
 
-    monkeypatch.setattr(hass.config_entries, "async_unload_platforms", _fail_unload)
-    assert not await async_unload_entry(hass, second)
-    assert any(api.id == DOMAIN for api in llm.async_get_apis(hass))
+    with monkeypatch.context() as mp:
+        mp.setattr(hass.config_entries, "async_unload_platforms", _fail_unload)
+        assert not await async_unload_entry(hass, second)
+        assert any(api.id == DOMAIN for api in llm.async_get_apis(hass))
 
-    monkeypatch.undo()
     assert await hass.config_entries.async_unload(second.entry_id)
     await hass.async_block_till_done()
     assert not any(api.id == DOMAIN for api in llm.async_get_apis(hass))

@@ -117,7 +117,9 @@ class TasklerqAddTool(llm.Tool):
         idempotency_key: str,
     ) -> llm.ToolResult:
         """Выполнить capture, повторить 409 в пределах бюджета и обновить данные."""
-        entry, client, coordinator = select_runtime(hass, list_id=None)
+        entry, client, coordinator = select_runtime(
+            hass, list_id=None, allow_list_id=False
+        )
         started = _monotonic_time()
         conflict_retries = 0
 
@@ -151,7 +153,8 @@ class TasklerqAddTool(llm.Tool):
                 raise capture_error(hass, entry, err, cleaned_text) from err
             break
 
-        await coordinator.async_refresh()
+        if result.status == "applied":
+            await coordinator.async_refresh()
         return llm.ToolResult(data=capture_response(result))
 
     async def async_call(
@@ -219,7 +222,9 @@ class TasklerqUndoTool(llm.Tool):
         llm_context: llm.LLMContext,
     ) -> llm.ToolResult:
         """Отменить последний голосовой capture и обновить координатор."""
-        entry, client, coordinator = select_runtime(hass, list_id=None)
+        entry, client, coordinator = select_runtime(
+            hass, list_id=None, allow_list_id=False
+        )
         try:
             result = await client.async_undo_last_capture()
         except TasklerqApiError as err:

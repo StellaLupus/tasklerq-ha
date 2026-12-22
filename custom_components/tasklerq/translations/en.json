@@ -99,6 +99,9 @@
     "undo_capture_unavailable": {
       "message": "Tasklerq is unavailable. Failed to undo the last capture. Check the connection and try again."
     },
+    "llm_ambiguous_entry": {
+      "message": "Multiple Tasklerq integrations are configured; the voice tool supports only one active integration."
+    },
     "llm_empty_text": {
       "message": "Provide a non-empty task text to add to Tasklerq."
     },

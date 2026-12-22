@@ -76,7 +76,10 @@ EMPTY_SCHEMA = vol.Schema({})
 
 
 def select_runtime(
-    hass: HomeAssistant, *, list_id: str | None = None
+    hass: HomeAssistant,
+    *,
+    list_id: str | None = None,
+    allow_list_id: bool = True,
 ) -> tuple[ConfigEntry, TasklerqApiClient, TasklerqCoordinator]:
     """Выбрать загруженную запись Tasklerq для вызова capture."""
     loaded = [
@@ -93,6 +96,13 @@ def select_runtime(
 
     if len(loaded) == 1:
         entry = loaded[0]
+    elif not allow_list_id:
+        raise HomeAssistantError(
+            "Настроено несколько подключений Tasklerq; голосовой инструмент "
+            "поддерживает только одно активное подключение.",
+            translation_domain=DOMAIN,
+            translation_key="llm_ambiguous_entry",
+        )
     else:
         matches = [
             candidate
