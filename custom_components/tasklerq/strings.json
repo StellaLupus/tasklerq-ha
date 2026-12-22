@@ -90,8 +90,17 @@
     "undo_capture_disabled": {
       "message": "Capture API в Tasklerq выключен."
     },
+    "undo_capture_invalid": {
+      "message": "Tasklerq отклонил отмену последнего capture{reason}."
+    },
+    "undo_capture_rate_limited": {
+      "message": "Слишком много запросов к Tasklerq. Повторите попытку через {retry_after} сек."
+    },
     "undo_capture_unavailable": {
       "message": "Tasklerq недоступен. Не удалось отменить последний capture. Проверьте подключение и повторите попытку."
+    },
+    "llm_empty_text": {
+      "message": "Передайте непустой текст задачи для добавления в Tasklerq."
     },
     "calendar_too_old": {
       "message": "Tasklerq отдаёт события календаря не дальше чем за 2 года до сегодняшнего дня. Уменьшите период запроса."

@@ -75,8 +75,8 @@ DRAFT_SCHEMA = vol.Schema({vol.Required("draft_id"): vol.All(str, _uuid_string)}
 EMPTY_SCHEMA = vol.Schema({})
 
 
-def _select_runtime(
-    hass: HomeAssistant, *, list_id: str | None
+def select_runtime(
+    hass: HomeAssistant, *, list_id: str | None = None
 ) -> tuple[ConfigEntry, TasklerqApiClient, TasklerqCoordinator]:
     """Выбрать загруженную запись Tasklerq для вызова capture."""
     loaded = [
@@ -114,8 +114,8 @@ def _select_runtime(
     return entry, runtime.client, runtime.coordinator
 
 
-def _capture_response(result: TasklerqCapture) -> ServiceResponse:
-    """Ответ capture/confirm в форме сервиса."""
+def capture_response(result: TasklerqCapture) -> dict[str, Any]:
+    """Ответ capture/confirm в форме сервиса и LLM-инструмента."""
     return {
         "status": result.status,
         "speech": result.speech,
@@ -166,7 +166,7 @@ def _common_capture_error(
     return None
 
 
-def _capture_error(
+def capture_error(
     hass: HomeAssistant,
     entry: ConfigEntry,
     err: TasklerqApiError,
@@ -317,7 +317,7 @@ def _cancel_capture_error(
     )
 
 
-def _undo_capture_error(
+def undo_capture_error(
     hass: HomeAssistant, entry: ConfigEntry, err: TasklerqApiError
 ) -> HomeAssistantError:
     """Русская ошибка отмены последнего capture."""
@@ -335,6 +335,26 @@ def _undo_capture_error(
             "Элементы последнего capture уже изменены или отменены; ничего не удалено.",
             translation_domain=DOMAIN,
             translation_key="undo_capture_conflict",
+        )
+    if isinstance(err, TasklerqRateLimitError):
+        retry_after = err.retry_after if err.retry_after is not None else 60
+        return HomeAssistantError(
+            f"Слишком много запросов к Tasklerq. Повторите попытку через "
+            f"{retry_after} сек.",
+            translation_domain=DOMAIN,
+            translation_key="undo_capture_rate_limited",
+            translation_placeholders={"retry_after": str(retry_after)},
+        )
+    if isinstance(err, TasklerqValidationError) or (
+        err.status is not None and 400 <= err.status < 500
+    ):
+        reason = err.validation_reason
+        reason_text = f": {reason}" if reason else ""
+        return HomeAssistantError(
+            f"Tasklerq отклонил отмену последнего capture{reason_text}.",
+            translation_domain=DOMAIN,
+            translation_key="undo_capture_invalid",
+            translation_placeholders={"reason": reason_text},
         )
     return HomeAssistantError(
         "Tasklerq недоступен. Не удалось отменить последний capture. "  # noqa: RUF001
@@ -355,7 +375,7 @@ async def async_handle_capture(call: ServiceCall) -> ServiceResponse:
     if not idempotency_key:
         idempotency_key = str(uuid.uuid4())
 
-    entry, client, coordinator = _select_runtime(call.hass, list_id=list_id)
+    entry, client, coordinator = select_runtime(call.hass, list_id=list_id)
     try:
         result = await client.async_capture(
             text=text,
@@ -366,30 +386,30 @@ async def async_handle_capture(call: ServiceCall) -> ServiceResponse:
             idempotency_key=idempotency_key,
         )
     except TasklerqApiError as err:
-        raise _capture_error(call.hass, entry, err, text) from err
+        raise capture_error(call.hass, entry, err, text) from err
 
     if result.status == "applied":
         await coordinator.async_refresh()
-    return _capture_response(result)
+    return capture_response(result)
 
 
 async def async_handle_confirm_capture(call: ServiceCall) -> ServiceResponse:
     """Подтвердить черновик capture и создать элементы."""
     draft_id = cast("str", call.data["draft_id"])
-    entry, client, coordinator = _select_runtime(call.hass, list_id=None)
+    entry, client, coordinator = select_runtime(call.hass, list_id=None)
     try:
         result = await client.async_confirm_capture(draft_id)
     except TasklerqApiError as err:
         raise _confirm_capture_error(call.hass, entry, err) from err
 
     await coordinator.async_refresh()
-    return _capture_response(result)
+    return capture_response(result)
 
 
 async def async_handle_cancel_capture(call: ServiceCall) -> ServiceResponse:
     """Отменить черновик capture без создания элементов."""
     draft_id = cast("str", call.data["draft_id"])
-    entry, client, _ = _select_runtime(call.hass, list_id=None)
+    entry, client, _ = select_runtime(call.hass, list_id=None)
     try:
         result = await client.async_cancel_capture(draft_id)
     except TasklerqApiError as err:
@@ -404,11 +424,11 @@ async def async_handle_cancel_capture(call: ServiceCall) -> ServiceResponse:
 
 async def async_handle_undo_last_capture(call: ServiceCall) -> ServiceResponse:
     """Отменить последний голосовой capture."""
-    entry, client, coordinator = _select_runtime(call.hass, list_id=None)
+    entry, client, coordinator = select_runtime(call.hass, list_id=None)
     try:
         result = await client.async_undo_last_capture()
     except TasklerqApiError as err:
-        raise _undo_capture_error(call.hass, entry, err) from err
+        raise undo_capture_error(call.hass, entry, err) from err
 
     await coordinator.async_refresh()
     return {

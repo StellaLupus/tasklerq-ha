@@ -65,9 +65,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: TasklerqConfigEntry) -> 
             f"установлена версия {HA_VERSION}"
         )
 
-    # services импортирует probatio и другие новые API HA: на старых версиях
-    # модуль должен оставаться неимпортированным, чтобы проверка версии успела
-    # сработать и дать понятную ошибку вместо ImportError.
+    # services и llm импортируют probatio и другие новые API HA: на старых
+    # версиях модули должны оставаться неимпортированными, чтобы проверка версии
+    # успела сработать и дать понятную ошибку вместо ImportError.
+    from .llm import async_setup_llm_api
     from .services import async_setup_services
 
     client = TasklerqApiClient(
@@ -126,6 +127,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TasklerqConfigEntry) -> 
     await coordinator.async_config_entry_first_refresh()
 
     async_setup_services(hass)
+    async_setup_llm_api(hass)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
@@ -141,7 +143,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: TasklerqConfigEntry) ->
         for other in hass.config_entries.async_entries(DOMAIN)
     )
     if not other_loaded:
+        from .llm import async_unload_llm_api
         from .services import async_unload_services
 
+        async_unload_llm_api(hass)
         async_unload_services(hass)
     return True

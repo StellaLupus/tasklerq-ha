@@ -864,6 +864,7 @@ class TasklerqApiClient:
         hint: str | None = None,
         list_id: str | None = None,
         idempotency_key: str | None = None,
+        retry_conflict: bool = True,
     ) -> TasklerqCapture:
         """Отправить текст в capture; при сетевой ошибке повторить с тем же ключом."""  # noqa: RUF002
         body: dict[str, Any] = {"text": text, "source": source, "mode": mode}
@@ -904,6 +905,8 @@ class TasklerqApiClient:
                     ),
                 )
             except TasklerqConflictError as err:
+                if not retry_conflict:
+                    raise
                 # 409 на capture означает занятый Idempotency-Key: повторяем
                 # тем же ключом и телом, пока ожидание укладывается в бюджет.
                 last_conflict = err
