@@ -90,8 +90,20 @@
     "undo_capture_disabled": {
       "message": "The Capture API in Tasklerq is disabled."
     },
+    "undo_capture_invalid": {
+      "message": "Tasklerq rejected undoing the last capture{reason}."
+    },
+    "undo_capture_rate_limited": {
+      "message": "Too many requests to Tasklerq. Retry in {retry_after} s."
+    },
     "undo_capture_unavailable": {
       "message": "Tasklerq is unavailable. Failed to undo the last capture. Check the connection and try again."
+    },
+    "llm_ambiguous_entry": {
+      "message": "Multiple Tasklerq integrations are configured; the voice tool supports only one active integration."
+    },
+    "llm_empty_text": {
+      "message": "Provide a non-empty task text to add to Tasklerq."
     },
     "calendar_too_old": {
       "message": "Tasklerq provides calendar events no earlier than 2 years before today. Reduce the requested period."

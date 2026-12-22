@@ -144,6 +144,7 @@ async def test_incompatible_home_assistant_version(
     вместо предупреждения получим ImportError ещё до проверки версии.
     """  # noqa: RUF002
     monkeypatch.setitem(sys.modules, "custom_components.tasklerq.services", None)
+    monkeypatch.setitem(sys.modules, "custom_components.tasklerq.llm_api", None)
     monkeypatch.setitem(sys.modules, "probatio", None)
     try:
         module = importlib.reload(tasklerq_module)

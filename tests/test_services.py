@@ -1189,3 +1189,65 @@ async def test_undo_last_capture_conflict_is_clear_error(
             blocking=True,
             return_response=True,
         )
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "expected"),
+    [
+        (422, None, "отклонил"),
+        (429, {"Retry-After": "9"}, "9 сек"),
+        (503, None, "недоступен"),
+        (500, None, "недоступен"),
+    ],
+)
+async def test_undo_last_capture_http_errors_are_russian(
+    hass: HomeAssistant,
+    aioclient_mock: Any,
+    status: int,
+    headers: dict[str, str] | None,
+    expected: str,
+) -> None:
+    """HTTP-ошибки undo-last (422/429/503/500) дают понятный русский текст."""
+    await _setup_entry(hass, aioclient_mock)
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        UNDO_LAST_URL,
+        status=status,
+        json=_error_payload("API error"),
+        headers=headers,
+    )
+
+    with pytest.raises(HomeAssistantError, match=expected):
+        await hass.services.async_call(
+            DOMAIN,
+            "undo_last_capture",
+            {},
+            blocking=True,
+            return_response=True,
+        )
+
+
+async def test_capture_retry_conflict_false_raises_immediately(
+    hass: HomeAssistant, aioclient_mock: Any
+) -> None:
+    """При retry_conflict=False клиент не повторяет 409 и пробрасывает retry_after."""
+    entry = await _setup_entry(hass, aioclient_mock)
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        CAPTURE_URL,
+        status=409,
+        json=_error_payload("Idempotency key is busy"),
+        headers={"Retry-After": "2"},
+    )
+
+    with pytest.raises(api_module.TasklerqConflictError) as exc_info:
+        await entry.runtime_data.client.async_capture(
+            text=ITEM_TITLE,
+            source="ha_voice",
+            mode="auto",
+            idempotency_key="key-1",
+            retry_conflict=False,
+        )
+
+    assert exc_info.value.retry_after == 2
+    assert len(_calls(aioclient_mock, "POST", "/api/v1/capture")) == 1
